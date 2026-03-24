@@ -308,6 +308,8 @@ class EconomicTracker:
 
         # Build comprehensive task record
         task_record = {
+            "type": "task_summary",
+            "timestamp": datetime.now().isoformat(),
             # Basic info
             "timestamp_end": datetime.now().isoformat(),
             "timestamp_start": self.task_start_time,
@@ -338,6 +340,8 @@ class EconomicTracker:
             },
 
             # Overall summary
+            "costs": self.task_costs, # For backward compatibility with test script
+            "total_cost": total_task_cost, # For backward compatibility with test script
             "cost_summary": {
                 "llm_tokens": self.task_costs.get("llm_tokens", 0.0),
                 "search_api": self.task_costs.get("search_api", 0.0),
@@ -613,7 +617,8 @@ class EconomicTracker:
                 record = json.loads(line)
                 date = record.get("date")
                 task_id = record.get("task_id")
-                rec_type = record["type"]
+                rec_type = record.get("type")
+                if not rec_type: continue
                 
                 # Initialize date entry
                 if date and date not in analytics["by_date"]:
@@ -638,7 +643,22 @@ class EconomicTracker:
                     }
                 
                 # Process based on record type
-                if rec_type == "llm_tokens":
+                if rec_type == "task_summary":
+                    # Use root total_cost for overall totals
+                    total_cost = record.get("total_cost", 0.0)
+                    analytics["total_costs"]["total"] += total_cost
+                    if date: analytics["by_date"][date]["total"] += total_cost
+                    if task_id: analytics["by_task"][task_id]["total"] += total_cost
+
+                    # Use cost_summary for channel breakdown
+                    summary = record.get("cost_summary", {})
+                    for channel, cost in summary.items():
+                        if channel != "total_cost" and channel in analytics["total_costs"]:
+                            analytics["total_costs"][channel] += cost
+                            if date: analytics["by_date"][date][channel] += cost
+                            if task_id: analytics["by_task"][task_id][channel] += cost
+
+                elif rec_type == "llm_tokens":
                     cost = record.get("cost", 0.0)
                     analytics["total_costs"]["llm_tokens"] += cost
                     analytics["total_costs"]["total"] += cost
@@ -762,12 +782,14 @@ class EconomicTracker:
             for line in f:
                 record = json.loads(line)
                 if record.get("task_id") == task_id:
-                    if record["type"] == "task_summary":
+                    rec_type = record.get("type")
+                    if rec_type == "task_summary":
                         # Found task summary record
-                        costs = record.get("costs", {})
-                        costs["total"] = record.get("total_cost", 0.0)
+                        costs = record.get("cost_summary", {})
+                        # Prefer root total_cost if available
+                        costs["total"] = record.get("total_cost", costs.get("total_cost", 0.0))
                         return costs
-                    elif record["type"] == "llm_tokens":
+                    elif rec_type == "llm_tokens":
                         task_costs["llm_tokens"] += record.get("cost", 0.0)
                         task_costs["total"] += record.get("cost", 0.0)
                     elif record["type"] == "api_call":
@@ -815,10 +837,20 @@ class EconomicTracker:
                     if task_id and task_id not in daily_data["tasks"]:
                         daily_data["tasks"].append(task_id)
                     
-                    if record["type"] == "llm_tokens":
+                    rec_type = record.get("type")
+                    if rec_type == "task_summary":
+                        # Use root total_cost for overall total
+                        daily_data["costs"]["total"] += record.get("total_cost", 0.0)
+
+                        # Use cost_summary for channel breakdown
+                        summary = record.get("cost_summary", {})
+                        for channel, cost in summary.items():
+                            if channel != "total_cost" and channel in daily_data["costs"]:
+                                daily_data["costs"][channel] += cost
+                    elif rec_type == "llm_tokens":
                         daily_data["costs"]["llm_tokens"] += record.get("cost", 0.0)
                         daily_data["costs"]["total"] += record.get("cost", 0.0)
-                    elif record["type"] == "api_call":
+                    elif rec_type == "api_call":
                         channel = record.get("channel", "other_api")
                         daily_data["costs"][channel] += record.get("cost", 0.0)
                         daily_data["costs"]["total"] += record.get("cost", 0.0)

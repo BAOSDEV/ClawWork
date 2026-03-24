@@ -352,7 +352,8 @@ def test_token_costs_file_format():
         print(f"✓ All required fields present")
         
         # Verify the records make sense
-        expected_types = ["llm_tokens", "api_call", "api_call", "work_income", "task_summary"]
+        # Note: Individual token/API records are now consolidated into task_summary
+        expected_types = ["work_income", "task_summary"]
         assert record_types == expected_types, f"Expected {expected_types}, got {record_types}"
         
         print("\n✅ Test 5 PASSED")

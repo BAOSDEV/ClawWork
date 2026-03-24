@@ -729,8 +729,6 @@ class LiveAgent:
                             result_dict = tool_result if isinstance(tool_result, dict) else {}
                             if 'actual_payment' in result_dict or 'payment' in result_dict:
                                 try:
-                                    if not isinstance(result_dict, dict):
-                                        result_dict = eval(str(tool_result))
                                     # Use actual_payment which respects evaluation threshold
                                     actual_payment = result_dict.get('actual_payment', result_dict.get('payment', 0))
                                     evaluation_score = result_dict.get('evaluation_score', 0.0)
@@ -740,16 +738,20 @@ class LiveAgent:
                                         self.daily_work_income += actual_payment
                                         self.logger.terminal_print(f"\n   💰 Earned: ${actual_payment:.2f} (Score: {evaluation_score:.2f})")
                                         activity_completed = True
-                                    elif evaluation_score > 0:
-                                        # Work was submitted but didn't meet quality threshold
-                                        self.logger.terminal_print(f"\n   ⚠️  Quality score {evaluation_score:.2f} below threshold - no payment")
+                                    elif evaluation_score >= 0:
+                                        # Work was submitted (even if 0 score)
+                                        if actual_payment == 0:
+                                            self.logger.terminal_print(f"\n   ⚠️  Quality score {evaluation_score:.2f} below threshold - no payment")
                                         activity_completed = True
-                                except:
-                                    pass
-                            if 'success' in str(tool_result).lower():
+                                except Exception as e:
+                                    self.logger.error(f"Error parsing submit_work result: {e}")
+
+                            if not activity_completed and 'success' in str(tool_result).lower():
                                 activity_completed = True
                         elif tool_name == 'learn' and 'success' in str(tool_result).lower():
                             activity_completed = True
+                            # End task tracking for learn activity
+                            self.economic_tracker.end_task()
 
                         # Add tool result to messages (handle multimodal content)
                         tool_message = format_tool_result_message(
@@ -814,12 +816,23 @@ class LiveAgent:
                 # Process results
                 submission = wrapup_result.get("submission_result")
                 if submission and isinstance(submission, dict):
+                    # For wrapup workflow, any submission counts as completion
+                    self.last_work_submitted = True
+                    self.last_evaluation_score = submission.get("evaluation_score", 0.0)
+                    # End task tracking for wrapup submission
+                    self.economic_tracker.end_task()
+
                     if submission.get("success"):
-                        payment = submission.get("payment", 0)
+                        # Use actual_payment if available, else payment
+                        payment = submission.get("actual_payment", submission.get("payment", 0))
                         if payment > 0:
                             self.daily_work_income += payment
                             activity_completed = True
                             self.logger.terminal_print(f"\n✅ Wrap-up workflow succeeded! Earned: ${payment:.2f}")
+                        else:
+                            # Submission successful but payment 0 (below threshold)
+                            activity_completed = True
+                            self.logger.terminal_print(f"\n✅ Wrap-up workflow submitted work but payment was $0 (score: {self.last_evaluation_score:.2f})")
                     else:
                         self.logger.terminal_print(f"\n⚠️ Wrap-up workflow completed but submission failed")
                 else:
@@ -848,8 +861,12 @@ class LiveAgent:
                 print_console=False
             )
 
-        # Record per-task completion statistics (only when work was actually submitted)
-        if self.current_task and not session_api_error and self.last_work_submitted:
+        # Ensure task tracking is ended if not already (safeguard)
+        if self.current_task:
+            self.economic_tracker.end_task()
+
+        # Record per-task completion statistics (only when an activity was successfully completed)
+        if self.current_task and not session_api_error and activity_completed:
             wall_clock_seconds = (datetime.now() - task_start_dt).total_seconds()
             self.economic_tracker.record_task_completion(
                 task_id=self.current_task['task_id'],
