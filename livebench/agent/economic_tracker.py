@@ -644,13 +644,16 @@ class EconomicTracker:
                 
                 # Process based on record type
                 if rec_type == "task_summary":
+                    # Use root total_cost for overall totals
+                    total_cost = record.get("total_cost", 0.0)
+                    analytics["total_costs"]["total"] += total_cost
+                    if date: analytics["by_date"][date]["total"] += total_cost
+                    if task_id: analytics["by_task"][task_id]["total"] += total_cost
+
+                    # Use cost_summary for channel breakdown
                     summary = record.get("cost_summary", {})
                     for channel, cost in summary.items():
-                        if channel == "total_cost":
-                            analytics["total_costs"]["total"] += cost
-                            if date: analytics["by_date"][date]["total"] += cost
-                            if task_id: analytics["by_task"][task_id]["total"] += cost
-                        elif channel in analytics["total_costs"]:
+                        if channel != "total_cost" and channel in analytics["total_costs"]:
                             analytics["total_costs"][channel] += cost
                             if date: analytics["by_date"][date][channel] += cost
                             if task_id: analytics["by_task"][task_id][channel] += cost
@@ -783,7 +786,8 @@ class EconomicTracker:
                     if rec_type == "task_summary":
                         # Found task summary record
                         costs = record.get("cost_summary", {})
-                        costs["total"] = costs.get("total_cost", 0.0)
+                        # Prefer root total_cost if available
+                        costs["total"] = record.get("total_cost", costs.get("total_cost", 0.0))
                         return costs
                     elif rec_type == "llm_tokens":
                         task_costs["llm_tokens"] += record.get("cost", 0.0)
@@ -835,11 +839,13 @@ class EconomicTracker:
                     
                     rec_type = record.get("type")
                     if rec_type == "task_summary":
+                        # Use root total_cost for overall total
+                        daily_data["costs"]["total"] += record.get("total_cost", 0.0)
+
+                        # Use cost_summary for channel breakdown
                         summary = record.get("cost_summary", {})
                         for channel, cost in summary.items():
-                            if channel == "total_cost":
-                                daily_data["costs"]["total"] += cost
-                            elif channel in daily_data["costs"]:
+                            if channel != "total_cost" and channel in daily_data["costs"]:
                                 daily_data["costs"][channel] += cost
                     elif rec_type == "llm_tokens":
                         daily_data["costs"]["llm_tokens"] += record.get("cost", 0.0)
